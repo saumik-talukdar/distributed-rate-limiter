@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -220,5 +221,63 @@ func TestMemoryStore_Update_ConcurrentAccess(t *testing.T) {
 
 	if err != nil {
 		t.Fatalf("failed to verify final state: %v", err)
+	}
+}
+
+func TestMemoryStore_Update_ConcurrentDifferentKeys(t *testing.T) {
+	store := NewMemoryStore()
+
+	const goroutines = 1000
+
+	var wg sync.WaitGroup
+
+	for i := range goroutines {
+		wg.Add(1)
+
+		go func(id int) {
+			defer wg.Done()
+
+			key := fmt.Sprintf("user:%d", id)
+
+			err := store.Update(
+				context.Background(),
+				key,
+				func(state BucketState) (BucketState, error) {
+					state.Tokens = 10
+					return state, nil
+				},
+			)
+
+			if err != nil {
+				t.Errorf("failed to update %s: %v", key, err)
+			}
+		}(i)
+	}
+
+	wg.Wait()
+
+	// Verify all bucket states.
+	for i := range goroutines {
+		key := fmt.Sprintf("user:%d", i)
+
+		err := store.Update(
+			context.Background(),
+			key,
+			func(state BucketState) (BucketState, error) {
+				if state.Tokens != 10 {
+					t.Errorf(
+						"key %s: expected 10 tokens, got %f",
+						key,
+						state.Tokens,
+					)
+				}
+
+				return state, nil
+			},
+		)
+
+		if err != nil {
+			t.Errorf("failed to verify %s: %v", key, err)
+		}
 	}
 }
